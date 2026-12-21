@@ -135,7 +135,7 @@ func verifySELinuxfsMount(mnt string) bool {
 		return false
 	}
 
-	//#nosec G115 -- there is no overflow here.
+	// #nosec G115 -- there is no overflow here.
 	if uint32(buf.Type) != uint32(unix.SELINUX_MAGIC) {
 		return false
 	}
@@ -633,7 +633,7 @@ func bitsetToStr(c *big.Int) string {
 	var str string
 
 	length := 0
-	i0 := int(c.TrailingZeroBits()) //#nosec G115 -- don't expect TralingZeroBits to return values with highest bit set.
+	i0 := int(c.TrailingZeroBits()) // #nosec G115 -- don't expect TralingZeroBits to return values with highest bit set.
 	for i := i0; i < c.BitLen(); i++ {
 		if c.Bit(i) == 0 {
 			continue
@@ -922,7 +922,7 @@ func uniqMcs(catRange uint32) string {
 	)
 
 	for {
-		//#nosec G404 -- using slightly more predictable MCS labels won't affect security, so it's fine to use math/rand/v2 here.
+		// #nosec G404 -- using slightly more predictable MCS labels won't affect security, so it's fine to use math/rand/v2 here.
 		{
 			c1 = rand.Uint32N(catRange)
 			c2 = rand.Uint32N(catRange)
