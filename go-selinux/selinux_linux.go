@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"math/big"
 	"math/rand/v2"
 	"os"
@@ -1357,6 +1358,7 @@ func getSeUserByName(username string) (string, string, error) {
 // skipped. It returns a matched context or an empty string if no
 // match is found. If a scanner error occurs, it is returned.
 func findUserInContext(context Context, r io.Reader, verifier func(string) error) (string, error) {
+	context = maps.Clone(context)
 	fromRole := context["role"]
 	fromType := context["type"]
 	scanner := bufio.NewScanner(r)
