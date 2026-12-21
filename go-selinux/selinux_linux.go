@@ -55,6 +55,41 @@ type mlsRange struct {
 	high *level
 }
 
+// securityContext represents an SELinux security context consisting of a user,
+// role, type, and an optional MLS/MCS range.
+type securityContext struct {
+	user     string
+	role     string
+	typ      string
+	mlsRange string // Unparsed MLS/MCS range; see rangeStrToMLSRange.
+}
+
+func (c securityContext) String() string {
+	if c.mlsRange != "" {
+		return c.user + ":" + c.role + ":" + c.typ + ":" + c.mlsRange
+	}
+	return c.user + ":" + c.role + ":" + c.typ
+}
+
+// parseContext parses an SELinux context in the form "user:role:type[:level[-level]]".
+// An empty label returns the zero-value securityContext.
+func parseContext(label string) (securityContext, error) {
+	if label == "" {
+		return securityContext{}, nil
+	}
+
+	// FIXME(thaJeztah): reject empty components, including an explicitly empty range ("user:role:type:").
+	con := strings.SplitN(label, ":", 4)
+	if len(con) < 3 {
+		return securityContext{}, ErrInvalidLabel
+	}
+	c := securityContext{user: con[0], role: con[1], typ: con[2]}
+	if len(con) == 4 {
+		c.mlsRange = con[3]
+	}
+	return c, nil
+}
+
 type openReaderCloser func() (io.ReadCloser, error)
 
 func createOpener(path string) openReaderCloser {
@@ -134,7 +169,7 @@ func verifySELinuxfsMount(mnt string) bool {
 		return false
 	}
 
-	//#nosec G115 -- there is no overflow here.
+	// #nosec G115 -- there is no overflow here.
 	if uint32(buf.Type) != uint32(unix.SELINUX_MAGIC) {
 		return false
 	}
@@ -632,7 +667,7 @@ func bitsetToStr(c *big.Int) string {
 	var str string
 
 	length := 0
-	i0 := int(c.TrailingZeroBits()) //#nosec G115 -- don't expect TralingZeroBits to return values with highest bit set.
+	i0 := int(c.TrailingZeroBits()) // #nosec G115 -- don't expect TralingZeroBits to return values with highest bit set.
 	for i := i0; i < c.BitLen(); i++ {
 		if c.Bit(i) == 0 {
 			continue
@@ -785,29 +820,20 @@ func keyLabel() (string, error) {
 
 // get returns the Context as a string
 func (c Context) get() string {
-	if l := c["level"]; l != "" {
-		return c["user"] + ":" + c["role"] + ":" + c["type"] + ":" + l
-	}
-	return c["user"] + ":" + c["role"] + ":" + c["type"]
+	return (securityContext{user: c["user"], role: c["role"], typ: c["type"], mlsRange: c["level"]}).String()
 }
 
 // newContext creates a new Context struct from the specified label
 func newContext(label string) (Context, error) {
-	c := make(Context)
-
-	if len(label) != 0 {
-		con := strings.SplitN(label, ":", 4)
-		if len(con) < 3 {
-			return c, ErrInvalidLabel
-		}
-		c["user"] = con[0]
-		c["role"] = con[1]
-		c["type"] = con[2]
-		if len(con) > 3 {
-			c["level"] = con[3]
-		}
+	c, err := parseContext(label)
+	if err != nil || label == "" {
+		return Context{}, err
 	}
-	return c, nil
+	out := Context{"user": c.user, "role": c.role, "type": c.typ}
+	if c.mlsRange != "" {
+		out["level"] = c.mlsRange
+	}
+	return out, nil
 }
 
 // clearLabels clears all reserved labels
@@ -921,7 +947,7 @@ func uniqMcs(catRange uint32) string {
 	)
 
 	for {
-		//#nosec G404 -- using slightly more predictable MCS labels won't affect security, so it's fine to use math/rand/v2 here.
+		// #nosec G404 -- using slightly more predictable MCS labels won't affect security, so it's fine to use math/rand/v2 here.
 		{
 			c1 = rand.Uint32N(catRange)
 			c2 = rand.Uint32N(catRange)
@@ -989,9 +1015,9 @@ var loadLabels = sync.OnceValue(func() map[string]string {
 		}
 	}
 
-	con, _ := NewContext(labels["file"])
-	con["level"] = fmt.Sprintf("s0:c%d,c%d", maxCategory-2, maxCategory-1)
-	privContainerMountLabel = con.get()
+	con, _ := parseContext(labels["file"])
+	con.mlsRange = fmt.Sprintf("s0:c%d,c%d", maxCategory-2, maxCategory-1)
+	privContainerMountLabel = con.String()
 	_ = reserveLabel(privContainerMountLabel)
 	return labels
 })
@@ -1065,14 +1091,14 @@ func containerLabels() (processLabel string, fileLabel string) {
 
 func addMcsProc(processLabel string) (string, string, error) {
 	var mcs string
-	scon, err := NewContext(processLabel)
+	scon, err := parseContext(processLabel)
 	if err != nil {
 		return "", "", err
 	}
-	if scon["level"] != "" {
+	if scon.mlsRange != "" {
 		mcs = uniqMcs(CategoryRange)
-		scon["level"] = mcs
-		processLabel = scon.Get()
+		scon.mlsRange = mcs
+		processLabel = scon.String()
 	}
 	return processLabel, mcs, nil
 }
@@ -1080,9 +1106,9 @@ func addMcsProc(processLabel string) (string, string, error) {
 func addMcs(processLabel, fileLabel string) (string, string) {
 	processLabel, mcs, _ := addMcsProc(processLabel)
 	if mcs != "" {
-		scon, _ := NewContext(fileLabel)
-		scon["level"] = mcs
-		fileLabel = scon.Get()
+		scon, _ := parseContext(fileLabel)
+		scon.mlsRange = mcs
+		fileLabel = scon.String()
 	}
 	return processLabel, fileLabel
 }
@@ -1104,18 +1130,18 @@ func copyLevel(src, dest string) (string, error) {
 	if err := SecurityCheckContext(dest); err != nil {
 		return "", err
 	}
-	scon, err := NewContext(src)
+	scon, err := parseContext(src)
 	if err != nil {
 		return "", err
 	}
-	tcon, err := NewContext(dest)
+	tcon, err := parseContext(dest)
 	if err != nil {
 		return "", err
 	}
-	mcsDelete(tcon["level"])
-	_ = mcsAdd(scon["level"])
-	tcon["level"] = scon["level"]
-	return tcon.Get(), nil
+	mcsDelete(tcon.mlsRange)
+	_ = mcsAdd(scon.mlsRange)
+	tcon.mlsRange = scon.mlsRange
+	return tcon.String(), nil
 }
 
 // chcon changes the fpath file object to the SELinux label.
@@ -1225,23 +1251,23 @@ func dupSecOpt(src string) ([]string, error) {
 	if src == "" {
 		return nil, nil
 	}
-	con, err := NewContext(src)
+	con, err := parseContext(src)
 	if err != nil {
 		return nil, err
 	}
-	if con["user"] == "" ||
-		con["role"] == "" ||
-		con["type"] == "" {
+	if con.user == "" ||
+		con.role == "" ||
+		con.typ == "" {
 		return nil, nil
 	}
 	dup := []string{
-		"user:" + con["user"],
-		"role:" + con["role"],
-		"type:" + con["type"],
+		"user:" + con.user,
+		"role:" + con.role,
+		"type:" + con.typ,
 	}
 
-	if con["level"] != "" {
-		dup = append(dup, "level:"+con["level"])
+	if con.mlsRange != "" {
+		dup = append(dup, "level:"+con.mlsRange)
 	}
 
 	return dup, nil
@@ -1356,9 +1382,9 @@ func getSeUserByName(username string) (string, string, error) {
 // match that is verified with the verifier. Invalid contexts are
 // skipped. It returns a matched context or an empty string if no
 // match is found. If a scanner error occurs, it is returned.
-func findUserInContext(context Context, r io.Reader, verifier func(string) error) (string, error) {
-	fromRole := context["role"]
-	fromType := context["type"]
+func findUserInContext(context securityContext, r io.Reader, verifier func(string) error) (string, error) {
+	fromRole := context.role
+	fromType := context.typ
 	scanner := bufio.NewScanner(r)
 
 	for scanner.Scan() {
@@ -1391,10 +1417,10 @@ func findUserInContext(context Context, r io.Reader, verifier func(string) error
 				continue
 			}
 
-			context["role"] = toConns[0]
-			context["type"] = toConns[1]
+			context.role = toConns[0]
+			context.typ = toConns[1]
 
-			outConn := context.get()
+			outConn := context.String()
 			if err := verifier(outConn); err != nil {
 				continue
 			}
@@ -1411,7 +1437,7 @@ func findUserInContext(context Context, r io.Reader, verifier func(string) error
 
 // getFailsafeContext returns the context in the failsafe_context file:
 // https://www.man7.org/linux/man-pages/man5/failsafe_context.5.html
-func getFailsafeContext(context Context, r io.Reader, verifier func(string) error) (string, error) {
+func getFailsafeContext(context securityContext, r io.Reader, verifier func(string) error) (string, error) {
 	conn := make([]byte, 256)
 	limReader := io.LimitReader(r, int64(len(conn)))
 	_, err := limReader.Read(conn)
@@ -1425,10 +1451,10 @@ func getFailsafeContext(context Context, r io.Reader, verifier func(string) erro
 		return "", nil
 	}
 
-	context["role"] = toConns[0]
-	context["type"] = toConns[1]
+	context.role = toConns[0]
+	context.typ = toConns[1]
 
-	outConn := context.get()
+	outConn := context.String()
 	if err := verifier(outConn); err != nil {
 		return "", err
 	}
@@ -1441,14 +1467,14 @@ func getDefaultContextFromReaders(c *defaultSECtx) (string, error) {
 		return "", ErrVerifierNil
 	}
 
-	context, err := newContext(c.scon)
+	context, err := parseContext(c.scon)
 	if err != nil {
 		return "", fmt.Errorf("failed to create label for %s: %w", c.scon, err)
 	}
 
 	// set so the verifier validates the matched context with the provided user and level.
-	context["user"] = c.user
-	context["level"] = c.level
+	context.user = c.user
+	context.mlsRange = c.level
 
 	userRdr, err := c.openUserRdr()
 	if err != nil {
@@ -1546,15 +1572,15 @@ func setProcessKind(cLabel string, k ProcessKind) (string, error) {
 	}
 
 	// Replace cLabel type with one from src.
-	srcCtx, err := newContext(src)
+	srcCtx, err := parseContext(src)
 	if err != nil {
 		return "", fmt.Errorf("selinux.SetProcessKind: invalid %s label %s: %w", primary, src, err)
 	}
-	dstCtx, err := newContext(cLabel)
+	dstCtx, err := parseContext(cLabel)
 	if err != nil {
 		return "", fmt.Errorf("selinux.SetProcessKind: invalid label %s: %w", cLabel, err)
 	}
 
-	dstCtx["type"] = srcCtx["type"]
-	return dstCtx.get(), nil
+	dstCtx.typ = srcCtx.typ
+	return dstCtx.String(), nil
 }

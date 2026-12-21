@@ -853,6 +853,14 @@ staff_r:staff_t:s0                 baz_r:baz_t:s0   sysadm_r:sysadm_t:s0
 			failsafeBuff: goodFailsafeBuff,
 		},
 		{
+			// Verify that a failed user lookup does not mutate the source context.
+			// Regression test for https://github.com/opencontainers/selinux/pull/276.
+			name:         "rejected candidate in user file does not affect default lookup",
+			userBuff:     "staff_r:staff_t:s0 baz_r:baz_t:s0\n",
+			defaultBuff:  goodDefaultBuff,
+			failsafeBuff: goodFailsafeBuff,
+		},
+		{
 			name: "match exists in default context file, but not in user file",
 			userBuff: `# COMMENT
 foo_r:foo_t:s0     sysadm_r:sysadm_t:s0
@@ -874,6 +882,9 @@ fake_r:fake_t:s0                 baz_r:baz_t:s0   sysadm_r:sysadm_t:s0
 				},
 				openDefaultRdr: func() (io.ReadCloser, error) {
 					return io.NopCloser(bytes.NewBufferString(tt.defaultBuff)), nil
+				},
+				openFailsafeRdr: func() (io.ReadCloser, error) {
+					return io.NopCloser(bytes.NewBufferString(tt.failsafeBuff)), nil
 				},
 				verifier: verifier,
 			}
