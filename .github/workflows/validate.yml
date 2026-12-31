@@ -34,7 +34,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: 1.26.x
-      - uses: golangci/golangci-lint-action@v9
+      - uses: golangci/golangci-lint-action@v10
         with:
           version: v2.11
       - name: notest # Extra run with tests excluded.
@@ -64,7 +64,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: 1.26.x
-      - uses: golangci/golangci-lint-action@v9
+      - uses: golangci/golangci-lint-action@v10
         with:
           version: v2.5
       - name: test-stubs
